@@ -17,7 +17,7 @@ ZIP_OUT_DIR="${ZIP_OUT_DIR:-${KERNEL_DIR}/out/releases}"
 DEVICE="redwood"
 BASE_DEFCONFIG="vendor/xiaomi-qgki_defconfig"
 DEVICE_FRAGMENT="vendor/redwood.config"
-KERNEL_NAME="Scarlet-KSUNext-SUSFS-MemKernel-${DEVICE}"
+KERNEL_NAME="whyGOTAO-chmod-linux-v1-${DEVICE}"
 
 JOBS="${JOBS:-$(nproc --all)}"
 
@@ -121,7 +121,7 @@ if [[ ! -s "${CONFIG_FILE}" ]]; then
 fi
 
 missing_cfgs=()
-for flag in CONFIG_KSU CONFIG_KSU_SUSFS CONFIG_MEMKERNEL; do
+for flag in CONFIG_KSU CONFIG_KSU_SUSFS CONFIG_MEMKERNEL CONFIG_NOMOUNT; do
     grep -qE "^${flag}=y$" "${CONFIG_FILE}" || missing_cfgs+=("${flag}")
 done
 if (( ${#missing_cfgs[@]} > 0 )); then
@@ -189,7 +189,7 @@ verify_symbols() {
         exit 1
     fi
 
-    echo "[*] Verifying SUSFS / KernelSU-Next / MemKernel symbols in System.map..."
+    echo "[*] Verifying SUSFS / KernelSU-Next / MemKernel / NoMount symbols in System.map..."
 
     verify_symbol_group SUSFS \
         susfs_init susfs_add_sus_path susfs_set_uname susfs_start_sdcard_monitor_fn
@@ -197,6 +197,8 @@ verify_symbols() {
         ksu_handle_setresuid ksu_handle_umount ksu_handle_faccessat ksu_install_file_wrapper
     verify_symbol_group MemKernel \
         memkernel_entry readwrite_process_memory get_module_base
+    verify_symbol_group NoMount \
+        nomount_init nm_key_type
 
     if (( SYMBOL_CHECK_FAILED == 1 )); then
         echo "[ERROR] Symbol verification failed, aborting before packaging"
