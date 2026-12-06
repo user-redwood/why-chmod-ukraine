@@ -9,6 +9,7 @@
 #include <linux/version.h>
 #include <linux/errno.h>
 #include <linux/fcntl.h>
+#include <linux/stat.h>
 #include <asm/ptrace.h>
 #if defined(__aarch64__)
 #include <asm/memory.h>
@@ -30,6 +31,20 @@
 #include "feature/sucompat.h"
 #include "feature/adb_root.h"
 #include "runtime/ksud.h"
+
+/*
+ * The table hook scheme must cover everything the kprobes scheme covers,
+ * otherwise the manager never gets its driver fd (reboot), init.rc is never
+ * proxied (read/fstat) and ksud never sees the boot stages (execve).
+ */
+extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd,
+				 void __user **arg);
+extern void ksu_handle_sys_read(unsigned int fd);
+extern void ksu_handle_newfstat_ret(unsigned int *fd,
+				    struct stat __user **statbuf_ptr);
+extern int ksu_handle_execve_ksud(const char __user *filename_user,
+				  const char __user *const __user *__argv);
+extern bool ksu_init_rc_hook;
 
 // The pt_regs-based syscall ABI (__arm64_sys_*/__x64_sys_*) exists since 4.17
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
@@ -146,6 +161,10 @@ static long ksu_sth_execve(const struct pt_regs *regs)
 		(const char __user **)&PT_REGS_PARM1(regs);
 	long adb_ret = 0;
 
+	if (unlikely(ksu_execveat_hook))
+		ksu_handle_execve_ksud(*filename_user,
+			(const char __user *const __user *)PT_REGS_PARM2(regs));
+
 	if (current->pid != 1 && is_init(current_cred())) {
 		ksu_sth_init_exec_tracker(*filename_user);
 		adb_ret = ksu_adb_root_handle_execve((struct pt_regs *)regs);
@@ -169,6 +188,10 @@ static long ksu_sth_execveat(const struct pt_regs *regs)
 	// New bionic maps execve to execveat(AT_FDCWD, path, argv, envp, 0)
 	if ((int)PT_REGS_PARM1(regs) == AT_FDCWD &&
 	    (int)PT_REGS_SYSCALL_PARM4(regs) == 0) {
+		if (unlikely(ksu_execveat_hook))
+			ksu_handle_execve_ksud(*filename_user,
+				(const char __user *const __user *)PT_REGS_PARM3(regs));
+
 		if (current->pid != 1 && is_init(current_cred())) {
 			ksu_sth_init_exec_tracker(*filename_user);
 			adb_ret = ksu_adb_root_handle_execveat(
@@ -213,6 +236,47 @@ static long ksu_sth_newfstatat(const struct pt_regs *regs)
 }
 #endif
 
+#ifdef __NR_reboot
+static long ksu_sth_reboot(const struct pt_regs *regs)
+{
+	int magic1 = (int)PT_REGS_PARM1(regs);
+	int magic2 = (int)PT_REGS_PARM2(regs);
+	unsigned int cmd = (unsigned int)PT_REGS_PARM3(regs);
+	unsigned long arg4 = (unsigned long)PT_REGS_SYSCALL_PARM4(regs);
+
+	ksu_handle_sys_reboot(magic1, magic2, cmd, (void __user **)&arg4);
+
+	return ksu_sth_call_orig(__NR_reboot, regs);
+}
+#endif
+
+#ifdef __NR_read
+static long ksu_sth_read(const struct pt_regs *regs)
+{
+	if (unlikely(ksu_init_rc_hook))
+		ksu_handle_sys_read((unsigned int)PT_REGS_PARM1(regs));
+
+	return ksu_sth_call_orig(__NR_read, regs);
+}
+#endif
+
+#ifdef __NR_fstat
+static long ksu_sth_fstat(const struct pt_regs *regs)
+{
+	long ret = ksu_sth_call_orig(__NR_fstat, regs);
+
+	if (unlikely(ksu_init_rc_hook) && !ret) {
+		unsigned int fd = (unsigned int)PT_REGS_PARM1(regs);
+		struct stat __user *statbuf =
+			(struct stat __user *)PT_REGS_PARM2(regs);
+
+		ksu_handle_newfstat_ret(&fd, &statbuf);
+	}
+
+	return ret;
+}
+#endif
+
 void __init ksu_syscall_table_hook_init(void)
 {
 	struct {
@@ -230,6 +294,15 @@ void __init ksu_syscall_table_hook_init(void)
 #endif
 #ifdef __NR_newfstatat
 		{ __NR_newfstatat, ksu_sth_newfstatat },
+#endif
+#ifdef __NR_reboot
+		{ __NR_reboot, ksu_sth_reboot },
+#endif
+#ifdef __NR_read
+		{ __NR_read, ksu_sth_read },
+#endif
+#ifdef __NR_fstat
+		{ __NR_fstat, ksu_sth_fstat },
 #endif
 	};
 	int i, patched = 0;
