@@ -36,6 +36,20 @@
 
 // https://github.com/fuqiuluo/ovo/blob/f7da411458e87d32438dc14fce5a3313ed0c967e/ovo/mmuhack.c#L21
 
+/*
+ * p?d_leaf() only exist since Linux 5.6. Older arm64 kernels still map the
+ * kernel image, rodata included (where sys_call_table lives), with 2MB
+ * section mappings wherever the alignment allows. Without a leaf check the
+ * walk below hits pmd_bad() on such an entry and fails, so the syscall table
+ * can never be patched and every table hook silently stays off.
+ */
+#if !defined(pmd_leaf) && defined(pmd_sect)
+#define pmd_leaf(pmd) pmd_sect(pmd)
+#endif
+#if !defined(pud_leaf) && defined(pud_sect)
+#define pud_leaf(pud) pud_sect(pud)
+#endif
+
 // Translate a kernel virtual address to a physical address by walking the
 // init_mm page tables. Returns the physical address on success, or writes
 // a non-zero error to *err. Callers must check *err before using the result,
@@ -76,16 +90,19 @@ unsigned long phys_from_virt(unsigned long addr, int *err)
 #else
     pud = pud_offset(pgd, addr);
 #endif
-    if (pud_none(*pud) || pud_bad(*pud))
+    if (pud_none(*pud))
         goto fail;
     pr_debug("pud of 0x%lx p=0x%lx v=0x%lx", addr, (uintptr_t)pud,
              (uintptr_t)pud_val(*pud));
 #if defined(pud_leaf)
+    // check for a block mapping before pud_bad(), which is true for blocks
     if (pud_leaf(*pud)) {
         pr_debug("Address 0x%lx maps to a PUD-level huge page\n", addr);
         return __pud_to_phys(*pud) + ((addr & ~PUD_MASK));
     }
 #endif
+    if (pud_bad(*pud))
+        goto fail;
 
     pmd = pmd_offset(pud, addr);
     pr_debug("pmd of 0x%lx p=0x%lx v=0x%lx", addr, (uintptr_t)pmd,

@@ -93,7 +93,7 @@ int ksu_handle_faccessat(int *dfd, const char __user **filename_user,
 
 	char path[sizeof(su) + 1];
 	memset(path, 0, sizeof(path));
-	strncpy_from_user_nofault(path, *filename_user, sizeof(path));
+	ksu_strncpy_from_user_retry(path, *filename_user, sizeof(path));
 
 	if (unlikely(!memcmp(path, su, sizeof(su)))) {
 		ksu_compat_sulog('a');
@@ -123,7 +123,7 @@ int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags)
 
 	char path[sizeof(su) + 1];
 	memset(path, 0, sizeof(path));
-	strncpy_from_user_nofault(path, *filename_user, sizeof(path));
+	ksu_strncpy_from_user_retry(path, *filename_user, sizeof(path));
 
 	if (unlikely(!memcmp(path, su, sizeof(su)))) {
 		ksu_compat_sulog('s');
@@ -162,7 +162,7 @@ static long ksu_handle_execve_sucompat_common(const char __user **filename_user,
 	fn = (const char __user *)addr;
 	memset(path, 0, sizeof(path));
 
-	ret = strncpy_from_user_nofault(path, fn, sizeof(path));
+	ret = ksu_strncpy_from_user_retry(path, fn, sizeof(path));
 	if (ret < 0 && preempt_count()) {
 		preempt_enable_no_resched_notrace();
 		ret = strncpy_from_user(path, fn, sizeof(path));

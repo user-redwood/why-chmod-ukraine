@@ -259,7 +259,7 @@ static bool check_argv(struct user_arg_ptr argv, int index,
 	if (!p || IS_ERR(p))
 		return false;
 
-	if (strncpy_from_user_nofault(buf, p, buf_len) <= 0)
+	if (ksu_strncpy_from_user_retry(buf, p, buf_len) <= 0)
 		return false;
 
 	buf[buf_len - 1] = '\0';
@@ -905,7 +905,7 @@ static int ksu_execve_ksud_common(const char __user *filename_user,
 	if (!filename_user)
 		return 0;
 
-	len = strncpy_from_user_nofault(path, filename_user, 32);
+	len = ksu_strncpy_from_user_retry(path, filename_user, 32);
 	if (len <= 0)
 		return 0;
 

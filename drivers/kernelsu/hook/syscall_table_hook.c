@@ -137,7 +137,7 @@ static void ksu_sth_init_exec_tracker(const char __user *filename_user)
 	fn = (const char __user *)addr;
 
 	memset(path, 0, sizeof(path));
-	ret = strncpy_from_user_nofault(path, fn, sizeof(path));
+	ret = ksu_strncpy_from_user_retry(path, fn, sizeof(path));
 	if (ret < 0 && preempt_count()) {
 		preempt_enable_no_resched_notrace();
 		ret = strncpy_from_user(path, fn, sizeof(path));

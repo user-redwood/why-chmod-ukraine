@@ -4,6 +4,9 @@
 #include <linux/fs.h>
 #include <linux/version.h>
 #include <linux/task_work.h>
+#include <linux/uaccess.h>
+#include <linux/preempt.h>
+#include <linux/irqflags.h>
 #include "ss/policydb.h"
 #include "linux/key.h"
 
@@ -125,6 +128,34 @@ static inline ssize_t __strscpy_pad(char *dest, const char *src, size_t count)
 extern long strncpy_from_user_nofault(char *dst, const void __user *unsafe_addr,
 				   long count);
 #endif // #ifndef KSU_OPTIONAL_STRNCPY
+
+/*
+ * strncpy_from_user_nofault() gives up on any user page that is not mapped in
+ * the current task yet, e.g. a string in a binary's rodata that the task has
+ * not touched since fork(). The kprobe pre-handlers have to live with that,
+ * but the syscall table hooks run in plain process context, where the page can
+ * be faulted in instead of silently missing the call (no zygote detection, no
+ * su redirect). Same return convention as strncpy_from_user_nofault().
+ */
+static inline long ksu_strncpy_from_user_retry(char *dst,
+					       const void __user *unsafe_addr,
+					       long count)
+{
+	long ret = strncpy_from_user_nofault(dst, unsafe_addr, count);
+
+#ifndef KSU_KPROBES_HOOK
+	if (unlikely(ret == -EFAULT) && !in_atomic() && !irqs_disabled()) {
+		ret = strncpy_from_user(dst, unsafe_addr, count);
+		if (ret >= count) {
+			ret = count;
+			dst[ret - 1] = '\0';
+		} else if (ret > 0) {
+			ret++;
+		}
+	}
+#endif
+	return ret;
+}
 
 // Linux >= 5.7
 // task_work_add (struct, struct, enum)
