@@ -375,10 +375,27 @@ static int input_get_disposition(struct input_dev *dev,
 	return disposition;
 }
 
+#if defined(CONFIG_KSU) && !defined(CONFIG_KSU_KPROBES_HOOK)
+/*
+ * KernelSU safe mode counts volume-down presses during boot. The kprobes hook
+ * mode catches them with a kprobe on input_event(); the syscall table and
+ * manual hook modes need this call. ksu_input_hook drops to false once
+ * post-fs-data is reached, so after boot this is a single predictable branch.
+ */
+extern bool ksu_input_hook;
+extern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code,
+					 int *value);
+#endif
+
 static void input_handle_event(struct input_dev *dev,
 			       unsigned int type, unsigned int code, int value)
 {
 	int disposition = input_get_disposition(dev, type, code, &value);
+
+#if defined(CONFIG_KSU) && !defined(CONFIG_KSU_KPROBES_HOOK)
+	if (unlikely(ksu_input_hook))
+		ksu_handle_input_handle_event(&type, &code, &value);
+#endif
 
 	if (disposition != INPUT_IGNORE_EVENT && type != EV_SYN)
 		add_input_randomness(type, code, value);
