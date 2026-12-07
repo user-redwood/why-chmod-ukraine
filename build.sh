@@ -121,12 +121,22 @@ if [[ ! -s "${CONFIG_FILE}" ]]; then
 fi
 
 missing_cfgs=()
-for flag in CONFIG_KSU CONFIG_KSU_SUSFS CONFIG_MEMKERNEL CONFIG_NOMOUNT; do
+for flag in CONFIG_KSU CONFIG_KSU_SUSFS CONFIG_MEMKERNEL CONFIG_NOMOUNT CONFIG_MODULES CONFIG_MODULE_UNLOAD; do
     grep -qE "^${flag}=y$" "${CONFIG_FILE}" || missing_cfgs+=("${flag}")
 done
 if (( ${#missing_cfgs[@]} > 0 )); then
     echo "[ERROR] Required config flags missing after defconfig: ${missing_cfgs[@]}"
     echo "        Check ${DEVICE_FRAGMENT} and the corresponding Kconfig entries."
+    exit 1
+fi
+
+# Module support must not move any driver out of the Image: only `make Image`
+# is packaged, so an =m option would silently drop that driver from the zip
+mod_cfgs=$(grep -E '^CONFIG_[A-Za-z0-9_]+=m$' "${CONFIG_FILE}" || true)
+if [[ -n "${mod_cfgs}" ]]; then
+    echo "[ERROR] These options became modules (=m) and would be missing from the Image:"
+    echo "${mod_cfgs}"
+    echo "        Set them to =y in ${DEVICE_FRAGMENT}."
     exit 1
 fi
 
