@@ -39,6 +39,7 @@ struct goodix_ts_core *goodix_core_data;
 extern struct device *global_spi_parent_device;
 
 static int goodix_send_ic_config(struct goodix_ts_core *cd, int type);
+static void goodix_apply_report_rate(struct goodix_ts_core *cd);
 
 /* show driver infomation */
 static ssize_t driver_info_show(struct device *dev,
@@ -1271,9 +1272,11 @@ static int goodix_ts_request_handle(struct goodix_ts_core *cd,
 			ts_event->request_code);
 	if (ret)
 		ts_err(dev, "failed handle request 0x%x", ts_event->request_code);
-	else
+	else {
 		ts_info(dev, "success handle ic request 0x%x",
 			ts_event->request_code);
+		goodix_apply_report_rate(cd);
+	}
 	return ret;
 }
 
@@ -1428,6 +1431,20 @@ static int goodix_ts_power_init(struct goodix_ts_core *core_data)
 	return ret;
 }
 
+/*
+ * The controller drops back to its default scan rate whenever it is reset,
+ * powered up or reconfigured, so the requested rate (default 480Hz) is sent
+ * again after each of those events.
+ */
+static void goodix_apply_report_rate(struct goodix_ts_core *cd)
+{
+	if (cd->report_rate != 480 || !cd->hw_ops->switch_report_rate)
+		return;
+
+	if (cd->hw_ops->switch_report_rate(cd, true))
+		ts_err(cd->bus->dev, "failed to restore 480Hz report rate");
+}
+
 /**
  * goodix_ts_power_on - Turn on power to the touch device
  * @core_data: pointer to touch core data
@@ -1443,9 +1460,10 @@ int goodix_ts_power_on(struct goodix_ts_core *cd)
 		return 0;
 
 	ret = cd->hw_ops->power_on(cd, true);
-	if (!ret)
+	if (!ret) {
 		cd->power_on = 1;
-	else
+		goodix_apply_report_rate(cd);
+	} else
 		ts_err(dev, "failed power on, %d", ret);
 	return ret;
 }
@@ -1867,6 +1885,8 @@ static int goodix_ts_resume(struct goodix_ts_core *core_data)
 	if (core_data->palm_status)
 		hw_ops->palm_on(core_data, core_data->palm_status);
 
+	goodix_apply_report_rate(core_data);
+
 	/* enable irq */
 	if (!core_data->gesture_type)
 		hw_ops->irq_enable(core_data, true);
@@ -2217,6 +2237,7 @@ static int goodix_later_init_thread(void *data)
 	 * if not we will send config with interactive mode
 	 */
 	goodix_send_ic_config(cd, CONFIG_TYPE_NORMAL);
+	goodix_apply_report_rate(cd);
 
 	/* init other resources */
 	ret = goodix_ts_stage2_init(cd);
@@ -2611,6 +2632,7 @@ static int goodix_ts_probe(struct platform_device *pdev)
 	}
 
 	core_data->init_stage = CORE_INIT_STAGE1;
+	core_data->report_rate = 480;
 
 	/* Try start a thread to get config-bin info */
 	goodix_start_later_init(core_data);
@@ -2658,9 +2680,6 @@ static int goodix_ts_probe(struct platform_device *pdev)
 	init_completion(&core_data->pm_resume_completion);
 	core_data->tp_pm_suspend = false;
 	core_data->charger_status = -1;
-	core_data->report_rate = 240;
-
-
 	mutex_init(&core_data->cmd_lock);
 	ts_info(bus_interface->dev, "goodix_ts_core probe success");
 
